@@ -62,6 +62,7 @@ export const ComputeDrawer: React.FC<ComputeDrawerProps> = ({
     const next = { ...draft, kind };
     setDraft(next);
     setTestError(null);
+    setLastPing(null);
     onSaveConfig(next);
   };
 
@@ -142,9 +143,12 @@ export const ComputeDrawer: React.FC<ComputeDrawerProps> = ({
                       ? "https://example.trycloudflare.com"
                       : "https://wimmboo2--trillium-75m-gpu-fastapi-app.modal.run"
                   }
-                  value={draft.customUrl}
+                  value={draft.kind === "colab" ? draft.colabUrl : draft.modalUrl}
                   onChange={(e) => {
-                    const next = { ...draft, customUrl: e.target.value };
+                    const next =
+                      draft.kind === "colab"
+                        ? { ...draft, colabUrl: e.target.value }
+                        : { ...draft, modalUrl: e.target.value };
                     setDraft(next);
                     onSaveConfig(next);
                   }}
@@ -183,9 +187,12 @@ export const ComputeDrawer: React.FC<ComputeDrawerProps> = ({
                   type="password"
                   className="text-input mono"
                   placeholder="Paste session token from Colab / Modal"
-                  value={draft.apiKey}
+                  value={draft.kind === "colab" ? draft.colabApiKey : draft.modalApiKey}
                   onChange={(e) => {
-                    const next = { ...draft, apiKey: e.target.value };
+                    const next =
+                      draft.kind === "colab"
+                        ? { ...draft, colabApiKey: e.target.value }
+                        : { ...draft, modalApiKey: e.target.value };
                     setDraft(next);
                     onSaveConfig(next);
                   }}

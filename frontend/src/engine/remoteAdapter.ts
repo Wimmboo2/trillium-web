@@ -15,8 +15,10 @@ export class RemoteEngineAdapter implements EngineAdapter {
 
   constructor(cfg: BackendConfig) {
     this.kind = cfg.kind;
-    this.baseUrl = cfg.customUrl.trim().replace(/\/+$/, "");
-    this.apiKey = cfg.apiKey.trim();
+    const rawUrl = cfg.kind === "colab" ? cfg.colabUrl : cfg.modalUrl;
+    const rawKey = cfg.kind === "colab" ? cfg.colabApiKey : cfg.modalApiKey;
+    this.baseUrl = rawUrl.trim().replace(/\/+$/, "");
+    this.apiKey = rawKey.trim();
   }
 
   private headers(): Record<string, string> {

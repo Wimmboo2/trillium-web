@@ -51,8 +51,10 @@ function isValidBackendKind(value: unknown): value is BackendKind {
 
 export const DEFAULT_BACKEND_CONFIG: BackendConfig = {
   kind: "webgpu",
-  customUrl: "",
-  apiKey: "",
+  colabUrl: "",
+  colabApiKey: "",
+  modalUrl: "",
+  modalApiKey: "",
   onnxUrl: DEFAULT_ONNX_URL,
 };
 
@@ -60,11 +62,19 @@ export function loadBackendConfig(): BackendConfig {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return { ...DEFAULT_BACKEND_CONFIG };
-    const parsed = JSON.parse(raw) as Partial<BackendConfig>;
+    const parsed = JSON.parse(raw) as Partial<BackendConfig> & {
+      customUrl?: string;
+      apiKey?: string;
+    };
+    const kind = isValidBackendKind(parsed.kind) ? parsed.kind : DEFAULT_BACKEND_CONFIG.kind;
+    const legacyUrl = typeof parsed.customUrl === "string" ? parsed.customUrl : "";
+    const legacyKey = typeof parsed.apiKey === "string" ? parsed.apiKey : "";
     return {
-      kind: isValidBackendKind(parsed.kind) ? parsed.kind : DEFAULT_BACKEND_CONFIG.kind,
-      customUrl: parsed.customUrl ?? "",
-      apiKey: parsed.apiKey ?? "",
+      kind,
+      colabUrl: parsed.colabUrl ?? (kind === "colab" ? legacyUrl : ""),
+      colabApiKey: parsed.colabApiKey ?? (kind === "colab" ? legacyKey : ""),
+      modalUrl: parsed.modalUrl ?? (kind === "modal" ? legacyUrl : ""),
+      modalApiKey: parsed.modalApiKey ?? (kind === "modal" ? legacyKey : ""),
       onnxUrl: parsed.onnxUrl ?? DEFAULT_ONNX_URL,
     };
   } catch {

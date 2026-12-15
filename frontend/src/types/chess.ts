@@ -31,8 +31,10 @@ export type BackendKind = "colab" | "modal" | "webgpu";
 
 export interface BackendConfig {
   kind: BackendKind;
-  customUrl: string;
-  apiKey: string;
+  colabUrl: string;
+  colabApiKey: string;
+  modalUrl: string;
+  modalApiKey: string;
   onnxUrl: string;
 }
 
