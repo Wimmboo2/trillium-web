@@ -18,6 +18,22 @@ import type { RoomSnapshot, SideColor, StoredGameRecord } from "../types/chess";
 
 const START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 const SESSION_KEY = "trillium_active_room_v1";
+const ROOMS_HTTP_BASE = (import.meta.env.VITE_ROOMS_URL ?? "").trim().replace(/\/+$/, "");
+
+function getRoomsWsBase(): string {
+  if (ROOMS_HTTP_BASE) {
+    if (ROOMS_HTTP_BASE.startsWith("https://")) {
+      return `wss://${ROOMS_HTTP_BASE.slice("https://".length)}`;
+    }
+    if (ROOMS_HTTP_BASE.startsWith("http://")) {
+      return `ws://${ROOMS_HTTP_BASE.slice("http://".length)}`;
+    }
+    const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+    return `${proto}//${ROOMS_HTTP_BASE.replace(/^\/+/, "")}`;
+  }
+  const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+  return `${proto}//${window.location.host}`;
+}
 
 type TimeKey = "unlimited" | "3+2" | "5+0" | "10+0";
 const TIME_OPTS: Record<TimeKey, { initial_sec: number | null; increment_sec: number }> = {
@@ -55,6 +71,7 @@ export const PlayFriendView: React.FC<PlayFriendViewProps> = ({
   const [orientation, setOrientation] = useState<SideColor>("white");
   const [wsState, setWsState] = useState<"idle" | "connecting" | "connected" | "reconnecting">("idle");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [copiedWhat, setCopiedWhat] = useState<"code" | "link" | null>(null);
   const [clockPair, setClockPair] = useState<{ white: number | null; black: number | null }>({
     white: null,
@@ -88,21 +105,22 @@ export const PlayFriendView: React.FC<PlayFriendViewProps> = ({
       disconnectSocket();
       setWsState("connecting");
       setErrorMsg(null);
-      const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
       const params = new URLSearchParams();
       if (token) params.set("token", token);
       if (name.trim()) params.set("name", name.trim());
-      const ws = new WebSocket(`${proto}//${window.location.host}/ws/room/${code}?${params.toString()}`);
+      const ws = new WebSocket(`${getRoomsWsBase()}/ws/room/${code}?${params.toString()}`);
       wsRef.current = ws;
 
       ws.onopen = () => {
         setWsState("connected");
+        setStatusMsg(null);
       };
 
       ws.onmessage = (evt) => {
         try {
           const msg = JSON.parse(evt.data) as RoomSnapshot & { detail?: string };
           if (msg.type === "error") {
+            setStatusMsg(null);
             setErrorMsg(msg.detail || "Room error");
             return;
           }
@@ -149,6 +167,7 @@ export const PlayFriendView: React.FC<PlayFriendViewProps> = ({
 
       ws.onclose = () => {
         setWsState("idle");
+        setStatusMsg(null);
       };
     },
     [disconnectSocket, onSaveGame]
@@ -166,7 +185,7 @@ export const PlayFriendView: React.FC<PlayFriendViewProps> = ({
       if (saved) {
         const parsed = JSON.parse(saved) as { code: string; token: string; name: string };
         if (parsed.code && parsed.token) {
-          fetch(`/api/rooms/${parsed.code}`)
+          fetch(`${ROOMS_HTTP_BASE}/api/rooms/${parsed.code}`)
             .then((r) => r.json())
             .then((info) => {
               if (info.exists) {
@@ -203,9 +222,10 @@ export const PlayFriendView: React.FC<PlayFriendViewProps> = ({
 
   const handleCreateRoom = async () => {
     setErrorMsg(null);
+    setStatusMsg("Waking room server...");
     const tc = TIME_OPTS[timeKey];
     try {
-      const resp = await fetch("/api/rooms", {
+      const resp = await fetch(`${ROOMS_HTTP_BASE}/api/rooms`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -225,6 +245,7 @@ export const PlayFriendView: React.FC<PlayFriendViewProps> = ({
       setOrientation(data.color);
       connectWs(data.room_code, data.player_token, playerName.trim() || "Host");
     } catch (err) {
+      setStatusMsg(null);
       setErrorMsg(err instanceof Error ? err.message : "Could not create room");
     }
   };
@@ -236,15 +257,19 @@ export const PlayFriendView: React.FC<PlayFriendViewProps> = ({
       return;
     }
     setErrorMsg(null);
+    setStatusMsg("Waking room server...");
     try {
-      const infoResp = await fetch(`/api/rooms/${clean}`);
+      const infoResp = await fetch(`${ROOMS_HTTP_BASE}/api/rooms/${clean}`);
+      if (!infoResp.ok) throw new Error(`Could not check room (${infoResp.status})`);
       const info = await infoResp.json();
       if (!info.exists) {
+        setStatusMsg(null);
         setErrorMsg(`Room "${clean}" was not found or expired.`);
         return;
       }
       connectWs(clean, null, playerName.trim() || "Guest");
     } catch (err) {
+      setStatusMsg(null);
       setErrorMsg(err instanceof Error ? err.message : "Could not check room");
     }
   };
@@ -276,6 +301,7 @@ export const PlayFriendView: React.FC<PlayFriendViewProps> = ({
     }
     setRoom(null);
     setErrorMsg(null);
+    setStatusMsg(null);
     setWsState("idle");
   };
 
@@ -453,13 +479,14 @@ export const PlayFriendView: React.FC<PlayFriendViewProps> = ({
                 </div>
 
                 {errorMsg && <div className="inline-error">{errorMsg}</div>}
+                {statusMsg && !errorMsg && <div className="inline-banner">{statusMsg}</div>}
 
                 <div style={{ marginTop: "auto" }}>
                   <button
                     type="button"
                     className="btn-primary"
                     onClick={handleCreateRoom}
-                    disabled={wsState === "connecting"}
+                    disabled={Boolean(statusMsg) || wsState === "connecting"}
                   >
                     <Users size={17} strokeWidth={2} />
                     Create Room
@@ -484,13 +511,14 @@ export const PlayFriendView: React.FC<PlayFriendViewProps> = ({
                 </div>
 
                 {errorMsg && <div className="inline-error">{errorMsg}</div>}
+                {statusMsg && !errorMsg && <div className="inline-banner">{statusMsg}</div>}
 
                 <div style={{ marginTop: "auto" }}>
                   <button
                     type="button"
                     className="btn-primary"
                     onClick={handleJoinRoom}
-                    disabled={wsState === "connecting"}
+                    disabled={Boolean(statusMsg) || wsState === "connecting"}
                   >
                     Join Room
                   </button>

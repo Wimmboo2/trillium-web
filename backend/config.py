@@ -24,6 +24,7 @@ class Settings:
     mock_engine: bool
     allowed_origins: List[str]
     port: int
+    rooms_only: bool = False
 
 
 def get_settings() -> Settings:
@@ -40,4 +41,5 @@ def get_settings() -> Settings:
         mock_engine=_parse_bool(os.environ.get("TRILLIUM_MOCK_ENGINE"), default=False),
         allowed_origins=origins,
         port=int(os.environ.get("PORT", "7860")),
+        rooms_only=_parse_bool(os.environ.get("TRILLIUM_ROOMS_ONLY"), default=False),
     )

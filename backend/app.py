@@ -17,8 +17,6 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from backend.config import Settings, get_settings
-from backend.engine.game_review import analyze_position, review_game, validate_strict_fen
-from backend.engine.mcts_uci import MockTrilliumEngine
 from backend.rooms import GameRoom, RoomManager
 from backend.schemas import (
     AnalyzeRequest,
@@ -33,7 +31,6 @@ from backend.schemas import (
     RoomInfoResponse,
     TimeControlSchema,
 )
-from backend.weights import ensure_weights
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 FRONTEND_DIST = PROJECT_ROOT / "frontend" / "dist"
@@ -51,8 +48,12 @@ class EngineHolder:
         self.infer_lock = asyncio.Lock()
 
     def load_sync(self) -> None:
+        if self.settings.rooms_only:
+            return
         try:
             if self.settings.mock_engine:
+                from backend.engine.mcts_uci import MockTrilliumEngine
+
                 self.engine = MockTrilliumEngine()
                 self.status = "ready"
                 self.error = None
@@ -63,6 +64,8 @@ class EngineHolder:
                 from backend.engine.mcts_uci import TrilliumMCTSEngine
             except ImportError:
                 # Fallback if someone accidentally boots without PyTorch installed
+                from backend.engine.mcts_uci import MockTrilliumEngine
+
                 self.engine = MockTrilliumEngine()
                 self.status = "ready"
                 self.error = "PyTorch unavailable; running deterministic heuristic mock engine."
@@ -70,6 +73,8 @@ class EngineHolder:
 
             weights_path: Optional[str] = None
             if not (self.settings.onnx_path and os.path.exists(self.settings.onnx_path)):
+                from backend.weights import ensure_weights
+
                 weights_path = ensure_weights(self.settings)
 
             self.engine = TrilliumMCTSEngine(
@@ -84,6 +89,18 @@ class EngineHolder:
             self.error = str(exc)
 
     def health_payload(self) -> HealthResponse:
+        if self.settings.rooms_only:
+            return HealthResponse(
+                status="ready",
+                device="rooms-only",
+                precision="none",
+                model_step=130_000,
+                loaded=False,
+                is_mock=False,
+                default_review_mode="fast",
+                supports_rooms=True,
+                error=None,
+            )
         if self.engine is None:
             return HealthResponse(
                 status=self.status if self.status in ("loading", "error") else "loading",  # type: ignore[arg-type]
@@ -139,11 +156,12 @@ def create_app(custom_settings: Optional[Settings] = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
-        if settings.mock_engine:
-            holder.load_sync()
-        else:
-            t = threading.Thread(target=holder.load_sync, daemon=True, name="trillium-weight-loader")
-            t.start()
+        if not settings.rooms_only:
+            if settings.mock_engine:
+                holder.load_sync()
+            else:
+                t = threading.Thread(target=holder.load_sync, daemon=True, name="trillium-weight-loader")
+                t.start()
 
         stop_event = asyncio.Event()
 
@@ -181,6 +199,11 @@ def create_app(custom_settings: Optional[Settings] = None) -> FastAPI:
     )
 
     def _get_ready_engine() -> Any:
+        if settings.rooms_only:
+            raise HTTPException(
+                status_code=503,
+                detail="This server runs in lightweight rooms-only mode. Select Colab T4, Modal GPU, or Browser WebGPU in Compute Settings for bot moves and Game Review.",
+            )
         if holder.status == "error":
             raise HTTPException(status_code=503, detail=f"Engine failed to load: {holder.error}")
         if holder.engine is None:
@@ -195,6 +218,8 @@ def create_app(custom_settings: Optional[Settings] = None) -> FastAPI:
     async def post_move(req: MoveRequest, request: Request) -> MoveResponse:
         _require_auth(request, settings)
         engine = _get_ready_engine()
+        from backend.engine.game_review import validate_strict_fen
+
         try:
             board = validate_strict_fen(req.fen)
         except ValueError as exc:
@@ -229,6 +254,8 @@ def create_app(custom_settings: Optional[Settings] = None) -> FastAPI:
     async def post_analyze(req: AnalyzeRequest, request: Request) -> AnalyzeResponse:
         _require_auth(request, settings)
         engine = _get_ready_engine()
+        from backend.engine.game_review import analyze_position
+
         loop = asyncio.get_running_loop()
         try:
             async with holder.infer_lock:
@@ -250,6 +277,8 @@ def create_app(custom_settings: Optional[Settings] = None) -> FastAPI:
     async def post_review(req: ReviewRequest, request: Request) -> ReviewResponse:
         _require_auth(request, settings)
         engine = _get_ready_engine()
+        from backend.engine.game_review import review_game
+
         loop = asyncio.get_running_loop()
         try:
             async with holder.infer_lock:
@@ -272,6 +301,8 @@ def create_app(custom_settings: Optional[Settings] = None) -> FastAPI:
     async def post_review_stream(req: ReviewRequest, request: Request) -> StreamingResponse:
         _require_auth(request, settings)
         engine = _get_ready_engine()
+        from backend.engine.game_review import review_game
+
         loop = asyncio.get_running_loop()
         queue: asyncio.Queue[Optional[Dict[str, Any]]] = asyncio.Queue()
 

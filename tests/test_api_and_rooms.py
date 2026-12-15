@@ -16,7 +16,11 @@ from backend.config import Settings
 from backend.engine.game_review import CLASSIFICATION_KEYS
 
 
-def _make_settings(api_key: str | None = None) -> Settings:
+def _make_settings(
+    api_key: str | None = None,
+    mock_engine: bool = True,
+    rooms_only: bool = False,
+) -> Settings:
     return Settings(
         hf_repo_id="Wimmboo2/trillium-75m",
         hf_weights_filename="trillium_75m_final.pt",
@@ -25,9 +29,10 @@ def _make_settings(api_key: str | None = None) -> Settings:
         weights_path=None,
         onnx_path=None,
         api_key=api_key,
-        mock_engine=True,
+        mock_engine=mock_engine,
         allowed_origins=["*"],
         port=7860,
+        rooms_only=rooms_only,
     )
 
 
@@ -173,3 +178,50 @@ def test_private_room_websocket_full_match_and_rematch() -> None:
                 assert rm_w["your_color"] == "black"
                 assert rm_b["your_color"] == "white"
                 assert rm_w["status"] == "playing"
+
+
+def test_rooms_only_mode_serves_health_and_rooms_without_engine() -> None:
+    app = create_app(_make_settings(mock_engine=False, rooms_only=True))
+    with TestClient(app) as client:
+        h = client.get("/api/health")
+        assert h.status_code == 200
+        hj = h.json()
+        assert hj["status"] == "ready"
+        assert hj["device"] == "rooms-only"
+        assert hj["loaded"] is False
+        assert hj["supports_rooms"] is True
+
+        for path, body in (
+            ("/api/move", {"fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"}),
+            ("/api/analyze", {"fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"}),
+            ("/api/review", {"uci_moves": ["e2e4"]}),
+            ("/api/review/stream", {"uci_moves": ["e2e4"]}),
+        ):
+            r = client.post(path, json=body)
+            assert r.status_code == 503
+            assert "Compute Settings" in r.json()["detail"]
+
+        cr = client.post(
+            "/api/rooms",
+            json={"player_name": "Alice", "side": "white", "initial_sec": 300, "increment_sec": 2},
+        )
+        assert cr.status_code == 200
+        code = cr.json()["room_code"]
+        token_w = cr.json()["player_token"]
+
+        info = client.get(f"/api/rooms/{code}").json()
+        assert info["exists"] is True
+
+        with client.websocket_connect(f"/ws/room/{code}?token={token_w}&name=Alice") as ws_w:
+            _ = ws_w.receive_json()
+            _ = ws_w.receive_json()
+            with client.websocket_connect(f"/ws/room/{code}?name=Bob") as ws_b:
+                _ = ws_b.receive_json()
+                _ = ws_b.receive_json()
+                _ = ws_w.receive_json()
+                ws_w.send_json({"type": "move", "uci": "e2e4"})
+                mv_w = ws_w.receive_json()
+                mv_b = ws_b.receive_json()
+                assert mv_w["type"] == "move_made" and mv_w["san"] == "e4"
+                assert mv_b["type"] == "move_made" and mv_b["san"] == "e4"
+
