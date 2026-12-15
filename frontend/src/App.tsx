@@ -5,6 +5,7 @@ import { HistoryDrawer } from "./components/HistoryDrawer";
 import { loadBackendConfig, saveBackendConfig, type EngineAdapter } from "./engine/adapter";
 import { appendGameHistory, clearGameHistory, loadGameHistory } from "./engine/historyStore";
 import { RemoteEngineAdapter } from "./engine/remoteAdapter";
+import { ROOMS_HTTP_BASE } from "./engine/roomsConfig";
 import { WebGpuEngineAdapter } from "./engine/webgpuAdapter";
 import type { BackendConfig, EngineHealth, StoredGameRecord, ViewMode } from "./types/chess";
 import { GameReviewView } from "./views/GameReviewView";
@@ -28,6 +29,7 @@ export const App: React.FC = () => {
   const [reviewPgn, setReviewPgn] = useState<string | null>(null);
   const [backendConfig, setBackendConfig] = useState<BackendConfig>(() => loadBackendConfig());
   const [health, setHealth] = useState<EngineHealth | null>(null);
+  const [roomsStarting, setRoomsStarting] = useState<boolean>(false);
   const [onnxProgress, setOnnxProgress] = useState<number | null>(null);
   const [history, setHistory] = useState<StoredGameRecord[]>(() => loadGameHistory());
 
@@ -43,6 +45,39 @@ export const App: React.FC = () => {
   }, []);
 
   const adapter = useMemo(() => buildAdapter(backendConfig), [buildAdapter, backendConfig]);
+
+  useEffect(() => {
+    if (!ROOMS_HTTP_BASE) return;
+    let cancelled = false;
+    const showTimer = window.setTimeout(() => {
+      if (!cancelled) setRoomsStarting(true);
+    }, 350);
+
+    const wakeRooms = async () => {
+      const deadline = Date.now() + 90_000;
+      while (!cancelled && Date.now() < deadline) {
+        try {
+          const resp = await fetch(`${ROOMS_HTTP_BASE}/api/health`, { method: "GET" });
+          if (resp.ok) {
+            window.clearTimeout(showTimer);
+            if (!cancelled) setRoomsStarting(false);
+            return;
+          }
+        } catch {
+          // Render free instance may still be waking up
+        }
+        await new Promise((r) => window.setTimeout(r, 3000));
+      }
+      window.clearTimeout(showTimer);
+      if (!cancelled) setRoomsStarting(false);
+    };
+
+    wakeRooms();
+    return () => {
+      cancelled = true;
+      window.clearTimeout(showTimer);
+    };
+  }, []);
 
   useEffect(() => {
     if (backendConfig.kind === "webgpu") return;
@@ -97,6 +132,7 @@ export const App: React.FC = () => {
         <LobbyView
           backendConfig={backendConfig}
           health={health}
+          roomsStarting={roomsStarting}
           muted={muted}
           onToggleMute={handleToggleMute}
           onNavigate={(nextMode) => {
@@ -123,6 +159,7 @@ export const App: React.FC = () => {
       {mode === "friend" && (
         <PlayFriendView
           initialRoomCode={initialRoom}
+          roomsStarting={roomsStarting}
           muted={muted}
           onToggleMute={handleToggleMute}
           onBack={() => setMode("lobby")}

@@ -14,26 +14,11 @@ import {
 } from "lucide-react";
 import { soundFX } from "../assets/sounds";
 import { BoardWorkspace } from "../components/BoardWorkspace";
+import { getRoomsWsBase, ROOMS_HTTP_BASE } from "../engine/roomsConfig";
 import type { RoomSnapshot, SideColor, StoredGameRecord } from "../types/chess";
 
 const START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 const SESSION_KEY = "trillium_active_room_v1";
-const ROOMS_HTTP_BASE = (import.meta.env.VITE_ROOMS_URL ?? "").trim().replace(/\/+$/, "");
-
-function getRoomsWsBase(): string {
-  if (ROOMS_HTTP_BASE) {
-    if (ROOMS_HTTP_BASE.startsWith("https://")) {
-      return `wss://${ROOMS_HTTP_BASE.slice("https://".length)}`;
-    }
-    if (ROOMS_HTTP_BASE.startsWith("http://")) {
-      return `ws://${ROOMS_HTTP_BASE.slice("http://".length)}`;
-    }
-    const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-    return `${proto}//${ROOMS_HTTP_BASE.replace(/^\/+/, "")}`;
-  }
-  const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-  return `${proto}//${window.location.host}`;
-}
 
 type TimeKey = "unlimited" | "3+2" | "5+0" | "10+0";
 const TIME_OPTS: Record<TimeKey, { initial_sec: number | null; increment_sec: number }> = {
@@ -45,6 +30,7 @@ const TIME_OPTS: Record<TimeKey, { initial_sec: number | null; increment_sec: nu
 
 interface PlayFriendViewProps {
   initialRoomCode?: string | null;
+  roomsStarting?: boolean;
   muted: boolean;
   onToggleMute: () => void;
   onBack: () => void;
@@ -54,6 +40,7 @@ interface PlayFriendViewProps {
 
 export const PlayFriendView: React.FC<PlayFriendViewProps> = ({
   initialRoomCode = null,
+  roomsStarting = false,
   muted,
   onToggleMute,
   onBack,
@@ -222,7 +209,7 @@ export const PlayFriendView: React.FC<PlayFriendViewProps> = ({
 
   const handleCreateRoom = async () => {
     setErrorMsg(null);
-    setStatusMsg("Waking room server...");
+    setStatusMsg("Backend service is starting...");
     const tc = TIME_OPTS[timeKey];
     try {
       const resp = await fetch(`${ROOMS_HTTP_BASE}/api/rooms`, {
@@ -257,7 +244,7 @@ export const PlayFriendView: React.FC<PlayFriendViewProps> = ({
       return;
     }
     setErrorMsg(null);
-    setStatusMsg("Waking room server...");
+    setStatusMsg("Backend service is starting...");
     try {
       const infoResp = await fetch(`${ROOMS_HTTP_BASE}/api/rooms/${clean}`);
       if (!infoResp.ok) throw new Error(`Could not check room (${infoResp.status})`);
@@ -347,6 +334,8 @@ export const PlayFriendView: React.FC<PlayFriendViewProps> = ({
         disconnected: Boolean(room.black_name) && !room.black_connected,
       }
     : { name: "Friend", subtitle: "Black" };
+
+  const startingNotice = statusMsg ?? (roomsStarting ? "Backend service is starting..." : null);
 
   return (
     <BoardWorkspace
@@ -479,7 +468,21 @@ export const PlayFriendView: React.FC<PlayFriendViewProps> = ({
                 </div>
 
                 {errorMsg && <div className="inline-error">{errorMsg}</div>}
-                {statusMsg && !errorMsg && <div className="inline-banner">{statusMsg}</div>}
+                {startingNotice && !errorMsg && (
+                  <div
+                    className="inline-banner"
+                    role="status"
+                    style={{ display: "flex", alignItems: "flex-start", gap: 8 }}
+                  >
+                    <span className="status-dot is-warn" style={{ marginTop: 4 }} />
+                    <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                      <span style={{ fontWeight: 600 }}>{startingNotice}</span>
+                      <span style={{ fontSize: 11.5, color: "var(--text-secondary)" }}>
+                        Free-tier room server may take up to a minute to spin up.
+                      </span>
+                    </div>
+                  </div>
+                )}
 
                 <div style={{ marginTop: "auto" }}>
                   <button
@@ -511,7 +514,21 @@ export const PlayFriendView: React.FC<PlayFriendViewProps> = ({
                 </div>
 
                 {errorMsg && <div className="inline-error">{errorMsg}</div>}
-                {statusMsg && !errorMsg && <div className="inline-banner">{statusMsg}</div>}
+                {startingNotice && !errorMsg && (
+                  <div
+                    className="inline-banner"
+                    role="status"
+                    style={{ display: "flex", alignItems: "flex-start", gap: 8 }}
+                  >
+                    <span className="status-dot is-warn" style={{ marginTop: 4 }} />
+                    <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                      <span style={{ fontWeight: 600 }}>{startingNotice}</span>
+                      <span style={{ fontSize: 11.5, color: "var(--text-secondary)" }}>
+                        Free-tier room server may take up to a minute to spin up.
+                      </span>
+                    </div>
+                  </div>
+                )}
 
                 <div style={{ marginTop: "auto" }}>
                   <button

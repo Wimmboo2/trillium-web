@@ -10,6 +10,7 @@ const START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 interface LobbyViewProps {
   backendConfig: BackendConfig;
   health: EngineHealth | null;
+  roomsStarting?: boolean;
   muted: boolean;
   onToggleMute: () => void;
   onNavigate: (mode: ViewMode) => void;
@@ -20,6 +21,7 @@ interface LobbyViewProps {
 export const LobbyView: React.FC<LobbyViewProps> = ({
   backendConfig,
   health,
+  roomsStarting = false,
   muted,
   onToggleMute,
   onNavigate,
@@ -106,6 +108,22 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
             </div>
           </button>
         </div>
+
+        {roomsStarting && (
+          <div
+            className="inline-banner"
+            role="status"
+            style={{ display: "flex", alignItems: "flex-start", gap: 8 }}
+          >
+            <span className="status-dot is-warn" style={{ marginTop: 4 }} />
+            <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+              <span style={{ fontWeight: 600 }}>Backend service is starting...</span>
+              <span style={{ fontSize: 11.5, color: "var(--text-secondary)" }}>
+                Waking the free-tier room server (may take up to a minute).
+              </span>
+            </div>
+          </div>
+        )}
 
         <div
           style={{

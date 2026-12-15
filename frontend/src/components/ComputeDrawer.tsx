@@ -13,6 +13,9 @@ interface ComputeDrawerProps {
   onTestHealth: (cfg: BackendConfig) => Promise<EngineHealth>;
 }
 
+const COLAB_REFERENCE_URL =
+  "https://colab.research.google.com/drive/1pJND-kD9SjfahHd0urpnCK-QlUBehmrU?usp=sharing";
+
 const BACKENDS: {
   kind: BackendKind;
   title: string;
@@ -146,6 +149,31 @@ export const ComputeDrawer: React.FC<ComputeDrawerProps> = ({
                     onSaveConfig(next);
                   }}
                 />
+                {draft.kind === "colab" && (
+                  <div
+                    style={{
+                      marginTop: 6,
+                      fontSize: 11.5,
+                      color: "var(--text-secondary)",
+                      lineHeight: 1.45,
+                      overflowWrap: "anywhere",
+                    }}
+                  >
+                    <span>Reference: </span>
+                    <a
+                      href={COLAB_REFERENCE_URL}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      style={{
+                        color: "var(--accent)",
+                        textDecoration: "underline",
+                        fontFamily: "var(--font-mono)",
+                      }}
+                    >
+                      {COLAB_REFERENCE_URL}
+                    </a>
+                  </div>
+                )}
               </div>
               <div>
                 <div className="field-label">
