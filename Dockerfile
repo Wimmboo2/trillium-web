@@ -6,7 +6,7 @@ RUN npm ci || npm install
 COPY frontend/ ./
 RUN npm run build
 
-# Stage 2: FastAPI + CPU PyTorch Runtime for Hugging Face Spaces (:7860)
+# Stage 2: FastAPI + CPU PyTorch Runtime (:7860)
 FROM python:3.11-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \

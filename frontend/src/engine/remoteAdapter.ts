@@ -15,13 +15,8 @@ export class RemoteEngineAdapter implements EngineAdapter {
 
   constructor(cfg: BackendConfig) {
     this.kind = cfg.kind;
-    if (cfg.kind === "hf-space") {
-      this.baseUrl = "";
-      this.apiKey = "";
-    } else {
-      this.baseUrl = cfg.customUrl.trim().replace(/\/+$/, "");
-      this.apiKey = cfg.apiKey.trim();
-    }
+    this.baseUrl = cfg.customUrl.trim().replace(/\/+$/, "");
+    this.apiKey = cfg.apiKey.trim();
   }
 
   private headers(): Record<string, string> {
@@ -33,7 +28,7 @@ export class RemoteEngineAdapter implements EngineAdapter {
   }
 
   private assertUrl(): void {
-    if (this.kind !== "hf-space" && !this.baseUrl) {
+    if (!this.baseUrl) {
       throw new Error(`Enter your ${this.kind === "colab" ? "Colab Tunnel" : "Modal GPU"} URL in Compute Settings.`);
     }
   }

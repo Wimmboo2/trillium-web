@@ -45,8 +45,12 @@ const STORAGE_KEY = "trillium_backend_config_v1";
 export const DEFAULT_ONNX_URL =
   "https://huggingface.co/Wimmboo2/trillium-75m/resolve/main/trillium_75m_int8.onnx";
 
+function isValidBackendKind(value: unknown): value is BackendKind {
+  return value === "colab" || value === "modal" || value === "webgpu";
+}
+
 export const DEFAULT_BACKEND_CONFIG: BackendConfig = {
-  kind: "hf-space",
+  kind: "webgpu",
   customUrl: "",
   apiKey: "",
   onnxUrl: DEFAULT_ONNX_URL,
@@ -58,7 +62,7 @@ export function loadBackendConfig(): BackendConfig {
     if (!raw) return { ...DEFAULT_BACKEND_CONFIG };
     const parsed = JSON.parse(raw) as Partial<BackendConfig>;
     return {
-      kind: parsed.kind ?? "hf-space",
+      kind: isValidBackendKind(parsed.kind) ? parsed.kind : DEFAULT_BACKEND_CONFIG.kind,
       customUrl: parsed.customUrl ?? "",
       apiKey: parsed.apiKey ?? "",
       onnxUrl: parsed.onnxUrl ?? DEFAULT_ONNX_URL,
@@ -78,8 +82,6 @@ export function saveBackendConfig(cfg: BackendConfig): void {
 
 export function backendDisplayLabel(cfg: BackendConfig): string {
   switch (cfg.kind) {
-    case "hf-space":
-      return "HF Space";
     case "colab":
       return "Colab T4";
     case "modal":

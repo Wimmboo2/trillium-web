@@ -27,7 +27,7 @@ export const ALL_CLASSIFICATIONS: MoveClassification[] = [
   "blunder",
 ];
 
-export type BackendKind = "hf-space" | "colab" | "modal" | "webgpu";
+export type BackendKind = "colab" | "modal" | "webgpu";
 
 export interface BackendConfig {
   kind: BackendKind;

@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { CheckCircle2, Cloud, Cpu, Globe, RefreshCw, X, type LucideIcon } from "lucide-react";
+import { CheckCircle2, Cpu, Globe, RefreshCw, X, type LucideIcon } from "lucide-react";
 import { DEFAULT_ONNX_URL } from "../engine/adapter";
 import type { BackendConfig, BackendKind, EngineHealth } from "../types/chess";
 
@@ -19,12 +19,6 @@ const BACKENDS: {
   desc: string;
   Icon: LucideIcon;
 }[] = [
-  {
-    kind: "hf-space",
-    title: "HF Space (Default)",
-    desc: "Always-on CPU server hosting play, rooms, and fast game review.",
-    Icon: Cloud,
-  },
   {
     kind: "colab",
     title: "Colab T4 GPU Tunnel",
@@ -102,7 +96,7 @@ export const ComputeDrawer: React.FC<ComputeDrawerProps> = ({
 
         <div className="panel-body">
           <div style={{ fontSize: 12.5, color: "var(--text-secondary)" }}>
-            Friend rooms stay connected through the Hugging Face Space while bot moves and Game Review route through your selected compute backend.
+            Bot moves and Game Review route through your selected compute backend.
           </div>
 
           <div className="lobby-cards">
