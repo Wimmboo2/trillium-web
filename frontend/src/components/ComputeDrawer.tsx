@@ -14,7 +14,7 @@ interface ComputeDrawerProps {
 }
 
 const COLAB_REFERENCE_URL =
-  "https://colab.research.google.com/drive/1pJND-kD9SjfahHd0urpnCK-QlUBehmrU?usp=sharing";
+  "https://colab.research.google.com/drive/10_V3sbkogQr3BHiSdRceMgkIjgvrWPwL?usp=sharing";
 
 const BACKENDS: {
   kind: BackendKind;
