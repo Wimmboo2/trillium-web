@@ -15,6 +15,7 @@ import {
   VolumeX,
 } from "lucide-react";
 import { CLASSIFICATION_META, ClassificationBadge } from "../assets/badges";
+import { soundFX } from "../assets/sounds";
 import { BoardWorkspace } from "../components/BoardWorkspace";
 import { CoachBubble } from "../components/CoachBubble";
 import { EvalGraph } from "../components/EvalGraph";
@@ -73,6 +74,27 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
 
   const activeMoveRef = useRef<HTMLButtonElement | null>(null);
   const autoTriggeredRef = useRef<string | null>(null);
+  const activePlyRef = useRef<number>(0);
+  activePlyRef.current = activePly;
+
+  const navigateToPly = useCallback(
+    (targetPly: number) => {
+      if (!reviewResult) return;
+      const clamped = Math.max(0, Math.min(reviewResult.moves.length, targetPly));
+      const prev = activePlyRef.current;
+      if (clamped !== prev) {
+        activePlyRef.current = clamped;
+        setActivePly(clamped);
+        if (clamped > 0) {
+          const rec = reviewResult.moves[clamped - 1];
+          if (rec) {
+            soundFX.playMoveFromSan(rec.played_san, { isGameOver: rec.played_san.includes("#") });
+          }
+        }
+      }
+    },
+    [reviewResult]
+  );
 
   const runPgnReview = useCallback(
     async (rawPgn: string, depth: "fast" | "standard" | "deep") => {
@@ -107,7 +129,9 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
           onProgress: (evt) => setProgress(evt),
         });
         setReviewResult(res);
-        setActivePly(res.moves.length > 0 ? 1 : 0);
+        const startPly = res.moves.length > 0 ? 1 : 0;
+        activePlyRef.current = startPly;
+        setActivePly(startPly);
         setPanelTab("moves");
       } catch (err) {
         setErrorMsg(err instanceof Error ? err.message : "Failed to review game.");
@@ -166,21 +190,21 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       if (e.key === "ArrowLeft") {
         e.preventDefault();
-        setActivePly((p) => Math.max(0, p - 1));
+        navigateToPly(activePlyRef.current - 1);
       } else if (e.key === "ArrowRight") {
         e.preventDefault();
-        setActivePly((p) => Math.min(reviewResult.moves.length, p + 1));
+        navigateToPly(activePlyRef.current + 1);
       } else if (e.key === "Home") {
         e.preventDefault();
-        setActivePly(0);
+        navigateToPly(0);
       } else if (e.key === "End") {
         e.preventDefault();
-        setActivePly(reviewResult.moves.length);
+        navigateToPly(reviewResult.moves.length);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [subMode, reviewResult]);
+  }, [subMode, reviewResult, navigateToPly]);
 
   const activeRec = useMemo(() => {
     if (!reviewResult || activePly <= 0) return null;
@@ -320,6 +344,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
       fen={stage.fen}
       orientation={orientation}
       interactive={false}
+      premoveEnabled={false}
       lastMove={stage.lastMove}
       bestArrow={stage.bestArrow}
       badgeOverlay={stage.badgeOverlay}
@@ -439,7 +464,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
               winCurve={reviewResult.win_curve}
               moves={reviewResult.moves}
               activePly={activePly}
-              onSelectPly={(p) => setActivePly(p)}
+              onSelectPly={(p) => navigateToPly(p)}
             />
 
             {activeRec ? (
@@ -497,7 +522,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
                           ref={activePly === row.w.ply ? activeMoveRef : null}
                           type="button"
                           className={`move-cell${activePly === row.w.ply ? " is-active" : ""}`}
-                          onClick={() => setActivePly(row.w!.ply)}
+                          onClick={() => navigateToPly(row.w!.ply)}
                         >
                           <ClassificationBadge classification={row.w.classification} size={16} />
                           <span>{row.w.played_san}</span>
@@ -510,7 +535,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
                           ref={activePly === row.b.ply ? activeMoveRef : null}
                           type="button"
                           className={`move-cell${activePly === row.b.ply ? " is-active" : ""}`}
-                          onClick={() => setActivePly(row.b!.ply)}
+                          onClick={() => navigateToPly(row.b!.ply)}
                         >
                           <ClassificationBadge classification={row.b.classification} size={16} />
                           <span>{row.b.played_san}</span>
@@ -527,7 +552,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
                     type="button"
                     className="btn-icon"
                     disabled={activePly <= 0}
-                    onClick={() => setActivePly(0)}
+                    onClick={() => navigateToPly(0)}
                     aria-label="Start position"
                   >
                     <ChevronFirst size={16} strokeWidth={1.75} />
@@ -536,7 +561,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
                     type="button"
                     className="btn-icon"
                     disabled={activePly <= 0}
-                    onClick={() => setActivePly((p) => Math.max(0, p - 1))}
+                    onClick={() => navigateToPly(activePly - 1)}
                     aria-label="Previous move"
                   >
                     <ChevronLeft size={16} strokeWidth={1.75} />
@@ -545,7 +570,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
                     type="button"
                     className="btn-icon"
                     disabled={activePly >= reviewResult.moves.length}
-                    onClick={() => setActivePly((p) => Math.min(reviewResult.moves.length, p + 1))}
+                    onClick={() => navigateToPly(activePly + 1)}
                     aria-label="Next move"
                   >
                     <ChevronRight size={16} strokeWidth={1.75} />
@@ -554,7 +579,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
                     type="button"
                     className="btn-icon"
                     disabled={activePly >= reviewResult.moves.length}
-                    onClick={() => setActivePly(reviewResult.moves.length)}
+                    onClick={() => navigateToPly(reviewResult.moves.length)}
                     aria-label="Final move"
                   >
                     <ChevronLast size={16} strokeWidth={1.75} />

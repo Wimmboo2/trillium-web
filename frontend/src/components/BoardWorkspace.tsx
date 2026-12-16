@@ -2,6 +2,7 @@ import React from "react";
 import { ChessBoard } from "./ChessBoard";
 import { EvalBar } from "./EvalBar";
 import { PlayerStrip } from "./PlayerStrip";
+import type { PremoveEntry } from "../engine/premoves";
 import type { MoveClassification, SideColor } from "../types/chess";
 
 export interface StripPlayerInfo {
@@ -24,6 +25,10 @@ interface BoardWorkspaceProps {
   badgeOverlay?: { square: string; classification: MoveClassification } | null;
   animateMoves?: boolean;
   onMove?: (from: string, to: string, promotion?: "q" | "r" | "b" | "n") => void;
+  premoveEnabled?: boolean;
+  premoveQueue?: PremoveEntry[];
+  onQueuePremove?: (entry: PremoveEntry) => void;
+  onCancelPremoves?: () => void;
   evalVisible: boolean;
   whiteWinPct: number;
   cpWhite: number;
@@ -42,6 +47,10 @@ export const BoardWorkspace: React.FC<BoardWorkspaceProps> = ({
   badgeOverlay = null,
   animateMoves = true,
   onMove,
+  premoveEnabled = false,
+  premoveQueue = [],
+  onQueuePremove,
+  onCancelPremoves,
   evalVisible,
   whiteWinPct,
   cpWhite,
@@ -87,6 +96,10 @@ export const BoardWorkspace: React.FC<BoardWorkspaceProps> = ({
               badgeOverlay={badgeOverlay}
               animateMoves={animateMoves}
               onMove={onMove}
+              premoveEnabled={premoveEnabled}
+              premoveQueue={premoveQueue}
+              onQueuePremove={onQueuePremove}
+              onCancelPremoves={onCancelPremoves}
             />
           </div>
 

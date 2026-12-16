@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { soundFX } from "../assets/sounds";
 import { BoardWorkspace } from "../components/BoardWorkspace";
+import { MAX_PREMOVE_QUEUE, type PremoveEntry } from "../engine/premoves";
 import { getRoomsWsBase, ROOMS_HTTP_BASE } from "../engine/roomsConfig";
 import type { RoomSnapshot, SideColor, StoredGameRecord } from "../types/chess";
 
@@ -33,6 +34,8 @@ interface PlayFriendViewProps {
   roomsStarting?: boolean;
   muted: boolean;
   onToggleMute: () => void;
+  premovesEnabled: boolean;
+  onTogglePremoves: () => void;
   onBack: () => void;
   onStartReview: (pgn: string) => void;
   onSaveGame: (rec: Omit<StoredGameRecord, "id" | "timestamp">) => void;
@@ -43,6 +46,8 @@ export const PlayFriendView: React.FC<PlayFriendViewProps> = ({
   roomsStarting = false,
   muted,
   onToggleMute,
+  premovesEnabled,
+  onTogglePremoves,
   onBack,
   onStartReview,
   onSaveGame,
@@ -64,10 +69,45 @@ export const PlayFriendView: React.FC<PlayFriendViewProps> = ({
     white: null,
     black: null,
   });
+  const [premoveQueue, setPremoveQueue] = useState<PremoveEntry[]>([]);
+  const [animateMoves, setAnimateMoves] = useState<boolean>(true);
 
   const wsRef = useRef<WebSocket | null>(null);
   const lastSavedKeyRef = useRef<string>("");
   const activeMoveRef = useRef<HTMLButtonElement | null>(null);
+  const premoveQueueRef = useRef<PremoveEntry[]>([]);
+  const premovesEnabledRef = useRef<boolean>(premovesEnabled);
+  premovesEnabledRef.current = premovesEnabled;
+  const myColorRef = useRef<SideColor>(myColor);
+  myColorRef.current = myColor;
+  const prevRoomStatusRef = useRef<string | null>(null);
+  const lastExecutedPremovePlyRef = useRef<number>(-1);
+  const lastSentPremoveUciRef = useRef<string | null>(null);
+  const lastGameOverSoundKeyRef = useRef<string | null>(null);
+
+  const updatePremoveQueue = useCallback((next: PremoveEntry[]) => {
+    premoveQueueRef.current = next;
+    setPremoveQueue(next);
+  }, []);
+
+  const clearPremoves = useCallback(() => {
+    premoveQueueRef.current = [];
+    setPremoveQueue([]);
+  }, []);
+
+  const enqueuePremove = useCallback((entry: PremoveEntry) => {
+    const cur = premoveQueueRef.current;
+    if (cur.length >= MAX_PREMOVE_QUEUE) return;
+    const next = [...cur, entry];
+    premoveQueueRef.current = next;
+    setPremoveQueue(next);
+  }, []);
+
+  useEffect(() => {
+    if (!premovesEnabled) {
+      clearPremoves();
+    }
+  }, [premovesEnabled, clearPremoves]);
 
   useEffect(() => {
     activeMoveRef.current?.scrollIntoView({ block: "nearest" });
@@ -90,6 +130,12 @@ export const PlayFriendView: React.FC<PlayFriendViewProps> = ({
   const connectWs = useCallback(
     (code: string, token: string | null, name: string) => {
       disconnectSocket();
+      clearPremoves();
+      lastExecutedPremovePlyRef.current = -1;
+      lastSentPremoveUciRef.current = null;
+      lastGameOverSoundKeyRef.current = null;
+      prevRoomStatusRef.current = null;
+
       setWsState("connecting");
       setErrorMsg(null);
       const params = new URLSearchParams();
@@ -107,6 +153,7 @@ export const PlayFriendView: React.FC<PlayFriendViewProps> = ({
         try {
           const msg = JSON.parse(evt.data) as RoomSnapshot & { detail?: string };
           if (msg.type === "error") {
+            clearPremoves();
             setStatusMsg(null);
             setErrorMsg(msg.detail || "Room error");
             return;
@@ -122,18 +169,106 @@ export const PlayFriendView: React.FC<PlayFriendViewProps> = ({
             }
           }
           if (msg.your_color) {
+            myColorRef.current = msg.your_color;
             setMyColor(msg.your_color);
             if (msg.type === "joined" || msg.type === "rematch_started") {
               setOrientation(msg.your_color);
             }
           }
-          setRoom(msg);
+
+          if (msg.type === "joined") {
+            clearPremoves();
+            lastExecutedPremovePlyRef.current = -1;
+            lastSentPremoveUciRef.current = null;
+            lastGameOverSoundKeyRef.current = null;
+          } else if (msg.type === "rematch_started") {
+            clearPremoves();
+            lastExecutedPremovePlyRef.current = -1;
+            lastSentPremoveUciRef.current = null;
+            lastGameOverSoundKeyRef.current = null;
+            soundFX.playGameStart();
+          } else if (
+            prevRoomStatusRef.current === "waiting" &&
+            msg.status === "playing" &&
+            msg.uci_moves.length === 0
+          ) {
+            soundFX.playGameStart();
+          }
+          prevRoomStatusRef.current = msg.status;
+
           setClockPair({ white: msg.white_ms, black: msg.black_ms });
 
           if (msg.type === "move_made") {
-            soundFX.playMove({ check: msg.in_check });
+            const lastSan = msg.san_moves[msg.san_moves.length - 1] ?? "";
+            if (
+              msg.turn === myColorRef.current &&
+              msg.status === "playing" &&
+              premovesEnabledRef.current &&
+              premoveQueueRef.current.length > 0 &&
+              lastExecutedPremovePlyRef.current !== msg.uci_moves.length
+            ) {
+              lastExecutedPremovePlyRef.current = msg.uci_moves.length;
+              const [nextPm, ...restQueue] = premoveQueueRef.current;
+              try {
+                const testBoard = new Chess(msg.fen);
+                const played = testBoard.move({
+                  from: nextPm.from,
+                  to: nextPm.to,
+                  promotion: nextPm.promotion,
+                });
+                const uci = `${nextPm.from}${nextPm.to}${nextPm.promotion ?? ""}`;
+                const isTerminal = testBoard.isGameOver();
+                updatePremoveQueue(isTerminal ? [] : restQueue);
+                setAnimateMoves(false);
+                setRoom({
+                  ...msg,
+                  fen: testBoard.fen(),
+                  turn: myColorRef.current === "white" ? "black" : "white",
+                  last_move: uci,
+                });
+                lastSentPremoveUciRef.current = `${msg.uci_moves.length + 1}:${uci}`;
+                if (isTerminal) {
+                  lastGameOverSoundKeyRef.current = `${msg.room_code}-${msg.uci_moves.length + 1}`;
+                }
+                soundFX.playMove({
+                  gameOver: isTerminal,
+                  check: testBoard.inCheck(),
+                  capture: Boolean(played.captured),
+                  promote: Boolean(played.promotion),
+                  castle: played.flags.includes("k") || played.flags.includes("q"),
+                });
+                if (ws.readyState === WebSocket.OPEN) {
+                  ws.send(JSON.stringify({ type: "move", uci }));
+                }
+                return;
+              } catch {
+                updatePremoveQueue([]);
+                setAnimateMoves(true);
+                setRoom(msg);
+                soundFX.playMoveFromSan(lastSan, { inCheck: msg.in_check });
+                return;
+              }
+            }
+
+            setRoom(msg);
+            const expectedKey = `${msg.uci_moves.length}:${msg.last_move ?? ""}`;
+            if (lastSentPremoveUciRef.current === expectedKey) {
+              lastSentPremoveUciRef.current = null;
+              setAnimateMoves(false);
+            } else {
+              setAnimateMoves(true);
+              soundFX.playMoveFromSan(lastSan, { inCheck: msg.in_check });
+            }
           } else if (msg.type === "game_over") {
-            soundFX.playMove({ gameOver: true });
+            clearPremoves();
+            lastExecutedPremovePlyRef.current = -1;
+            setRoom(msg);
+            const goKey = `${msg.room_code}-${msg.uci_moves.length}`;
+            if (lastGameOverSoundKeyRef.current !== goKey) {
+              soundFX.playGameEnd();
+            }
+            lastGameOverSoundKeyRef.current = null;
+
             const key = `${msg.room_code}-${msg.san_moves.length}-${msg.result}`;
             if (msg.pgn && lastSavedKeyRef.current !== key) {
               lastSavedKeyRef.current = key;
@@ -146,6 +281,8 @@ export const PlayFriendView: React.FC<PlayFriendViewProps> = ({
                 pgn: msg.pgn,
               });
             }
+          } else {
+            setRoom(msg);
           }
         } catch {
           // ignore malformed messages
@@ -153,11 +290,12 @@ export const PlayFriendView: React.FC<PlayFriendViewProps> = ({
       };
 
       ws.onclose = () => {
+        clearPremoves();
         setWsState("idle");
         setStatusMsg(null);
       };
     },
-    [disconnectSocket, onSaveGame]
+    [clearPremoves, disconnectSocket, onSaveGame, updatePremoveQueue]
   );
 
   // Restore active session or handle initialRoomCode query
@@ -276,10 +414,12 @@ export const PlayFriendView: React.FC<PlayFriendViewProps> = ({
     } catch {
       return;
     }
+    setAnimateMoves(true);
     sendAction({ type: "move", uci: `${from}${to}${promo ?? ""}` });
   };
 
   const handleLeaveRoom = () => {
+    clearPremoves();
     disconnectSocket();
     try {
       sessionStorage.removeItem(SESSION_KEY);
@@ -344,8 +484,12 @@ export const PlayFriendView: React.FC<PlayFriendViewProps> = ({
       interactive={Boolean(room && room.status === "playing")}
       playerColor={room ? myColor : "both"}
       lastMove={lastMoveObj}
-      animateMoves={true}
+      animateMoves={animateMoves}
       onMove={handleMove}
+      premoveEnabled={premovesEnabled && Boolean(room && room.status === "playing" && room.turn !== myColor)}
+      premoveQueue={premoveQueue}
+      onQueuePremove={enqueuePremove}
+      onCancelPremoves={clearPremoves}
       evalVisible={false}
       whiteWinPct={50}
       cpWhite={0}
@@ -358,6 +502,7 @@ export const PlayFriendView: React.FC<PlayFriendViewProps> = ({
             type="button"
             className="btn-icon"
             onClick={() => {
+              clearPremoves();
               disconnectSocket();
               onBack();
             }}
@@ -596,6 +741,22 @@ export const PlayFriendView: React.FC<PlayFriendViewProps> = ({
           </>
         ) : (
           <>
+            <div className="toggle-row" style={{ paddingTop: 0, borderTop: "none" }}>
+              <span style={{ fontSize: 12.5, fontWeight: 600, color: "var(--text-secondary)" }}>
+                Premoves
+              </span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={premovesEnabled}
+                aria-label="Toggle Premoves"
+                className={`switch-btn${premovesEnabled ? " is-on" : ""}`}
+                onClick={onTogglePremoves}
+              >
+                <span className="switch-knob" />
+              </button>
+            </div>
+
             {errorMsg && <div className="inline-error">{errorMsg}</div>}
 
             {room.draw_offer_by && room.draw_offer_by !== myColor && room.status === "playing" && (
@@ -606,7 +767,10 @@ export const PlayFriendView: React.FC<PlayFriendViewProps> = ({
                     type="button"
                     className="btn-secondary"
                     style={{ height: 28, fontSize: 12, borderColor: "var(--accent)" }}
-                    onClick={() => sendAction({ type: "respond_draw", accept: true })}
+                    onClick={() => {
+                      clearPremoves();
+                      sendAction({ type: "respond_draw", accept: true });
+                    }}
                   >
                     Accept
                   </button>
@@ -669,7 +833,10 @@ export const PlayFriendView: React.FC<PlayFriendViewProps> = ({
                   <button
                     type="button"
                     className="btn-primary"
-                    onClick={() => onStartReview(room.pgn!)}
+                    onClick={() => {
+                      clearPremoves();
+                      onStartReview(room.pgn!);
+                    }}
                   >
                     <Search size={17} strokeWidth={2} />
                     Game Review with Trillium
@@ -708,7 +875,10 @@ export const PlayFriendView: React.FC<PlayFriendViewProps> = ({
                   type="button"
                   className="btn-secondary"
                   style={{ flex: 1 }}
-                  onClick={() => sendAction({ type: "resign" })}
+                  onClick={() => {
+                    clearPremoves();
+                    sendAction({ type: "resign" });
+                  }}
                 >
                   <Flag size={14} strokeWidth={1.75} />
                   Resign

@@ -287,6 +287,22 @@ select {
   inset: 0;
   background-color: rgba(224, 79, 68, 0.58);
   pointer-events: none;
+  z-index: 1;
+}
+
+.sq-user-highlight {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.sq-premove-overlay {
+  position: absolute;
+  inset: 0;
+  background-color: rgba(244, 67, 54, 0.50);
+  pointer-events: none;
+  z-index: 1;
 }
 
 .coord-rank {
@@ -298,6 +314,7 @@ select {
   line-height: 1;
   pointer-events: none;
   user-select: none;
+  z-index: 2;
 }
 
 .coord-file {
@@ -309,6 +326,7 @@ select {
   line-height: 1;
   pointer-events: none;
   user-select: none;
+  z-index: 2;
 }
 
 .coord-on-light {
@@ -329,6 +347,7 @@ select {
   border-radius: var(--radius-full);
   background-color: rgba(20, 20, 18, 0.22);
   pointer-events: none;
+  z-index: 2;
 }
 
 .legal-ring {
@@ -337,6 +356,7 @@ select {
   border-radius: var(--radius-full);
   border: 5px solid rgba(20, 20, 18, 0.22);
   pointer-events: none;
+  z-index: 2;
 }
 
 /* Piece layer */
@@ -909,6 +929,21 @@ select {
   padding: 8px 0;
   border-top: 1px solid var(--border-subtle);
   border-bottom: 1px solid var(--border-subtle);
+}
+
+.toggle-row-pair {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.toggle-compact {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .switch-btn {

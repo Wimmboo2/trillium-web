@@ -18,6 +18,7 @@ import { soundFX } from "../assets/sounds";
 import { BoardWorkspace } from "../components/BoardWorkspace";
 import { EloSlider, eloStopLabel } from "../components/EloSlider";
 import type { EngineAdapter } from "../engine/adapter";
+import { MAX_PREMOVE_QUEUE, type PremoveEntry } from "../engine/premoves";
 import type { SideColor, StoredGameRecord } from "../types/chess";
 
 const START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
@@ -34,6 +35,8 @@ interface PlayBotViewProps {
   adapter: EngineAdapter;
   muted: boolean;
   onToggleMute: () => void;
+  premovesEnabled: boolean;
+  onTogglePremoves: () => void;
   onBack: () => void;
   onOpenCompute: () => void;
   onStartReview: (pgn: string) => void;
@@ -44,6 +47,8 @@ export const PlayBotView: React.FC<PlayBotViewProps> = ({
   adapter,
   muted,
   onToggleMute,
+  premovesEnabled,
+  onTogglePremoves,
   onBack,
   onOpenCompute,
   onStartReview,
@@ -62,6 +67,7 @@ export const PlayBotView: React.FC<PlayBotViewProps> = ({
   const [moveSquares, setMoveSquares] = useState<{ from: string; to: string }[]>([]);
   const [viewPly, setViewPly] = useState<number | null>(null);
   const [animateMoves, setAnimateMoves] = useState<boolean>(true);
+  const [premoveQueue, setPremoveQueue] = useState<PremoveEntry[]>([]);
 
   const [whiteWinPct, setWhiteWinPct] = useState<number>(50);
   const [cpWhite, setCpWhite] = useState<number>(0);
@@ -78,11 +84,41 @@ export const PlayBotView: React.FC<PlayBotViewProps> = ({
   const gameRef = useRef<Chess>(new Chess());
   const sessionIdRef = useRef<number>(0);
   const activeMoveRef = useRef<HTMLButtonElement | null>(null);
+  const premoveQueueRef = useRef<PremoveEntry[]>([]);
+  const premovesEnabledRef = useRef<boolean>(premovesEnabled);
+  premovesEnabledRef.current = premovesEnabled;
+  const triggerBotTurnRef = useRef<
+    ((sessId: number, currentFens: string[], currentSans: string[], pColor: SideColor) => Promise<void>) | null
+  >(null);
 
   const liveFen = fenHistory[fenHistory.length - 1];
   const displayPly = viewPly ?? fenHistory.length - 1;
   const displayFen = fenHistory[displayPly] ?? liveFen;
   const displayLastMove = displayPly > 0 ? moveSquares[displayPly - 1] ?? null : null;
+
+  const updatePremoveQueue = useCallback((next: PremoveEntry[]) => {
+    premoveQueueRef.current = next;
+    setPremoveQueue(next);
+  }, []);
+
+  const clearPremoves = useCallback(() => {
+    premoveQueueRef.current = [];
+    setPremoveQueue([]);
+  }, []);
+
+  const enqueuePremove = useCallback((entry: PremoveEntry) => {
+    const cur = premoveQueueRef.current;
+    if (cur.length >= MAX_PREMOVE_QUEUE) return;
+    const next = [...cur, entry];
+    premoveQueueRef.current = next;
+    setPremoveQueue(next);
+  }, []);
+
+  useEffect(() => {
+    if (!premovesEnabled) {
+      clearPremoves();
+    }
+  }, [premovesEnabled, clearPremoves]);
 
   useEffect(() => {
     activeMoveRef.current?.scrollIntoView({ block: "nearest" });
@@ -90,6 +126,7 @@ export const PlayBotView: React.FC<PlayBotViewProps> = ({
 
   const finishGame = useCallback(
     (result: string, termination: string, pColor: SideColor, movesSnap?: string[]) => {
+      clearPremoves();
       const c = new Chess();
       c.header(
         "Event",
@@ -110,7 +147,7 @@ export const PlayBotView: React.FC<PlayBotViewProps> = ({
       setPhase("finished");
       setBotThinking(false);
       setGameOverInfo({ result, termination, pgn });
-      soundFX.playMove({ gameOver: true });
+      soundFX.playGameEnd();
       onSaveGame({
         mode: "bot",
         whiteName: pColor === "white" ? "You" : `Trillium (${eloTier})`,
@@ -121,7 +158,7 @@ export const PlayBotView: React.FC<PlayBotViewProps> = ({
         eloTier,
       });
     },
-    [eloTier, onSaveGame, sanHistory]
+    [clearPremoves, eloTier, onSaveGame, sanHistory]
   );
 
   const checkTerminalAndFinish = useCallback(
@@ -169,13 +206,6 @@ export const PlayBotView: React.FC<PlayBotViewProps> = ({
 
         const nextFens = [...currentFens, c.fen()];
         const nextSans = [...currentSans, played.san];
-        setAnimateMoves(true);
-        setFenHistory(nextFens);
-        setSanHistory(nextSans);
-        setMoveSquares((prev) => [...prev, { from: played.from, to: played.to }]);
-        setViewPly(null);
-        setWhiteWinPct(moveRes.white_win_pct);
-        setCpWhite(moveRes.cp_white);
 
         if (tc && nextSans.length >= 2) {
           if (played.color === "w") {
@@ -185,22 +215,98 @@ export const PlayBotView: React.FC<PlayBotViewProps> = ({
           }
         }
 
+        if (c.isGameOver()) {
+          clearPremoves();
+          setAnimateMoves(true);
+          setFenHistory(nextFens);
+          setSanHistory(nextSans);
+          setMoveSquares((prev) => [...prev, { from: played.from, to: played.to }]);
+          setViewPly(null);
+          setWhiteWinPct(moveRes.white_win_pct);
+          setCpWhite(moveRes.cp_white);
+          setBotThinking(false);
+          checkTerminalAndFinish(c, pColor, nextSans);
+          return;
+        }
+
+        if (premovesEnabledRef.current && premoveQueueRef.current.length > 0) {
+          const [nextPm, ...restQueue] = premoveQueueRef.current;
+          let pmPlayed = null;
+          try {
+            pmPlayed = c.move({ from: nextPm.from, to: nextPm.to, promotion: nextPm.promotion });
+          } catch {
+            pmPlayed = null;
+          }
+
+          if (pmPlayed) {
+            updatePremoveQueue(c.isGameOver() ? [] : restQueue);
+            const afterPmFens = [...nextFens, c.fen()];
+            const afterPmSans = [...nextSans, pmPlayed.san];
+
+            if (tc && afterPmSans.length >= 2) {
+              if (pmPlayed.color === "w") {
+                setWhiteMs((ms) => (ms !== null ? ms + tc.incMs : null));
+              } else {
+                setBlackMs((ms) => (ms !== null ? ms + tc.incMs : null));
+              }
+            }
+
+            setAnimateMoves(false);
+            setFenHistory(afterPmFens);
+            setSanHistory(afterPmSans);
+            setMoveSquares((prev) => [
+              ...prev,
+              { from: played.from, to: played.to },
+              { from: pmPlayed.from, to: pmPlayed.to },
+            ]);
+            setViewPly(null);
+            setWhiteWinPct(moveRes.white_win_pct);
+            setCpWhite(moveRes.cp_white);
+
+            if (c.isGameOver()) {
+              setBotThinking(false);
+              checkTerminalAndFinish(c, pColor, afterPmSans);
+            } else {
+              soundFX.playMove({
+                capture: Boolean(pmPlayed.captured),
+                check: c.inCheck(),
+                promote: Boolean(pmPlayed.promotion),
+                castle: pmPlayed.flags.includes("k") || pmPlayed.flags.includes("q"),
+              });
+              void triggerBotTurnRef.current?.(sessId, afterPmFens, afterPmSans, pColor);
+            }
+            return;
+          }
+
+          updatePremoveQueue([]);
+        }
+
+        setAnimateMoves(true);
+        setFenHistory(nextFens);
+        setSanHistory(nextSans);
+        setMoveSquares((prev) => [...prev, { from: played.from, to: played.to }]);
+        setViewPly(null);
+        setWhiteWinPct(moveRes.white_win_pct);
+        setCpWhite(moveRes.cp_white);
+
         soundFX.playMove({
           capture: Boolean(played.captured),
           check: c.inCheck(),
+          promote: Boolean(played.promotion),
           castle: played.flags.includes("k") || played.flags.includes("q"),
         });
 
         setBotThinking(false);
-        checkTerminalAndFinish(c, pColor, nextSans);
       } catch (err) {
         if (sessId !== sessionIdRef.current) return;
         setBotThinking(false);
         setErrorMsg(err instanceof Error ? err.message : "Failed to reach Trillium backend");
       }
     },
-    [adapter, checkTerminalAndFinish, eloTier, timeKey]
+    [adapter, checkTerminalAndFinish, clearPremoves, eloTier, timeKey, updatePremoveQueue]
   );
+
+  triggerBotTurnRef.current = triggerBotTurn;
 
   const startNewGame = () => {
     const sess = ++sessionIdRef.current;
@@ -208,6 +314,7 @@ export const PlayBotView: React.FC<PlayBotViewProps> = ({
       sidePref === "random" ? (Math.random() < 0.5 ? "white" : "black") : sidePref;
     const tc = TIME_MAP[timeKey];
 
+    clearPremoves();
     gameRef.current = new Chess();
     setPlayerColor(assigned);
     setOrientation(assigned);
@@ -222,6 +329,7 @@ export const PlayBotView: React.FC<PlayBotViewProps> = ({
     setWhiteMs(tc ? tc.initialMs : null);
     setBlackMs(tc ? tc.initialMs : null);
     setPhase("playing");
+    soundFX.playGameStart();
 
     if (assigned === "black") {
       triggerBotTurn(sess, [START_FEN], [], assigned);
@@ -307,11 +415,14 @@ export const PlayBotView: React.FC<PlayBotViewProps> = ({
         }
       }
 
-      soundFX.playMove({
-        capture: Boolean(mv.captured),
-        check: c.inCheck(),
-        castle: mv.flags.includes("k") || mv.flags.includes("q"),
-      });
+      if (!c.isGameOver()) {
+        soundFX.playMove({
+          capture: Boolean(mv.captured),
+          check: c.inCheck(),
+          promote: Boolean(mv.promotion),
+          castle: mv.flags.includes("k") || mv.flags.includes("q"),
+        });
+      }
 
       if (!checkTerminalAndFinish(c, playerColor, nextSans)) {
         triggerBotTurn(sessionIdRef.current, nextFens, nextSans, playerColor);
@@ -323,6 +434,7 @@ export const PlayBotView: React.FC<PlayBotViewProps> = ({
 
   const handleResign = () => {
     if (phase !== "playing") return;
+    clearPremoves();
     const res = playerColor === "white" ? "0-1" : "1-0";
     const winner = playerColor === "white" ? "Black" : "White";
     finishGame(res, `${winner} won by resignation`, playerColor);
@@ -340,7 +452,7 @@ export const PlayBotView: React.FC<PlayBotViewProps> = ({
     return out;
   }, [sanHistory]);
 
-  const activeTurn: SideColor = gameRef.current.turn() === "w" ? "white" : "black";
+  const activeTurn: SideColor = liveFen.split(" ")[1] === "w" ? "white" : "black";
 
   const whiteInfo =
     playerColor === "white"
@@ -385,6 +497,10 @@ export const PlayBotView: React.FC<PlayBotViewProps> = ({
       lastMove={displayLastMove}
       animateMoves={animateMoves}
       onMove={handleUserMove}
+      premoveEnabled={premovesEnabled && phase === "playing" && viewPly === null && activeTurn !== playerColor}
+      premoveQueue={premoveQueue}
+      onQueuePremove={enqueuePremove}
+      onCancelPremoves={clearPremoves}
       evalVisible={evalVisible && phase !== "setup"}
       whiteWinPct={whiteWinPct}
       cpWhite={cpWhite}
@@ -398,6 +514,7 @@ export const PlayBotView: React.FC<PlayBotViewProps> = ({
             className="btn-icon"
             onClick={() => {
               sessionIdRef.current++;
+              clearPremoves();
               onBack();
             }}
             aria-label="Back to Lobby"
@@ -472,23 +589,44 @@ export const PlayBotView: React.FC<PlayBotViewProps> = ({
               </div>
             </div>
 
-            <div className="toggle-row">
-              <div>
-                <div style={{ fontWeight: 600, fontSize: 13.5 }}>Live Eval Bar</div>
-                <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>
-                  Show Trillium win-chance bar during play
+            <div>
+              <div className="toggle-row">
+                <div>
+                  <div style={{ fontWeight: 600, fontSize: 13.5 }}>Live Eval Bar</div>
+                  <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>
+                    Show Trillium win-chance bar during play
+                  </div>
                 </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={evalVisible}
+                  aria-label="Toggle Live Eval Bar"
+                  className={`switch-btn${evalVisible ? " is-on" : ""}`}
+                  onClick={() => setEvalVisible((v) => !v)}
+                >
+                  <span className="switch-knob" />
+                </button>
               </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={evalVisible}
-                aria-label="Toggle Live Eval Bar"
-                className={`switch-btn${evalVisible ? " is-on" : ""}`}
-                onClick={() => setEvalVisible((v) => !v)}
-              >
-                <span className="switch-knob" />
-              </button>
+
+              <div className="toggle-row" style={{ borderTop: "none" }}>
+                <div>
+                  <div style={{ fontWeight: 600, fontSize: 13.5 }}>Premoves</div>
+                  <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>
+                    Queue moves while waiting for opponent
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={premovesEnabled}
+                  aria-label="Toggle Premoves"
+                  className={`switch-btn${premovesEnabled ? " is-on" : ""}`}
+                  onClick={onTogglePremoves}
+                >
+                  <span className="switch-knob" />
+                </button>
+              </div>
             </div>
 
             <div style={{ marginTop: "auto" }}>
@@ -500,20 +638,38 @@ export const PlayBotView: React.FC<PlayBotViewProps> = ({
           </>
         ) : (
           <>
-            <div className="toggle-row" style={{ paddingTop: 0, borderTop: "none" }}>
-              <span style={{ fontSize: 12.5, fontWeight: 600, color: "var(--text-secondary)" }}>
-                Live Eval Bar
-              </span>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={evalVisible}
-                aria-label="Toggle Live Eval Bar"
-                className={`switch-btn${evalVisible ? " is-on" : ""}`}
-                onClick={() => setEvalVisible((v) => !v)}
-              >
-                <span className="switch-knob" />
-              </button>
+            <div className="toggle-row-pair">
+              <div className="toggle-compact">
+                <span style={{ fontSize: 12.5, fontWeight: 600, color: "var(--text-secondary)" }}>
+                  Live Eval Bar
+                </span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={evalVisible}
+                  aria-label="Toggle Live Eval Bar"
+                  className={`switch-btn${evalVisible ? " is-on" : ""}`}
+                  onClick={() => setEvalVisible((v) => !v)}
+                >
+                  <span className="switch-knob" />
+                </button>
+              </div>
+
+              <div className="toggle-compact">
+                <span style={{ fontSize: 12.5, fontWeight: 600, color: "var(--text-secondary)" }}>
+                  Premoves
+                </span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={premovesEnabled}
+                  aria-label="Toggle Premoves"
+                  className={`switch-btn${premovesEnabled ? " is-on" : ""}`}
+                  onClick={onTogglePremoves}
+                >
+                  <span className="switch-knob" />
+                </button>
+              </div>
             </div>
 
             {errorMsg && (
@@ -647,7 +803,10 @@ export const PlayBotView: React.FC<PlayBotViewProps> = ({
                 <button
                   type="button"
                   className="btn-primary"
-                  onClick={() => onStartReview(gameOverInfo.pgn)}
+                  onClick={() => {
+                    clearPremoves();
+                    onStartReview(gameOverInfo.pgn);
+                  }}
                 >
                   <Search size={17} strokeWidth={2} />
                   Game Review
@@ -657,6 +816,7 @@ export const PlayBotView: React.FC<PlayBotViewProps> = ({
                   className="btn-secondary"
                   onClick={() => {
                     sessionIdRef.current++;
+                    clearPremoves();
                     setPhase("setup");
                   }}
                 >
@@ -675,6 +835,7 @@ export const PlayBotView: React.FC<PlayBotViewProps> = ({
                   style={{ flex: 1 }}
                   onClick={() => {
                     sessionIdRef.current++;
+                    clearPremoves();
                     setPhase("setup");
                   }}
                 >

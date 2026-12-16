@@ -4,6 +4,7 @@ import { ComputeDrawer } from "./components/ComputeDrawer";
 import { HistoryDrawer } from "./components/HistoryDrawer";
 import { loadBackendConfig, saveBackendConfig, type EngineAdapter } from "./engine/adapter";
 import { appendGameHistory, clearGameHistory, loadGameHistory } from "./engine/historyStore";
+import { loadPremovesEnabled, savePremovesEnabled } from "./engine/premoves";
 import { RemoteEngineAdapter } from "./engine/remoteAdapter";
 import { ROOMS_HTTP_BASE } from "./engine/roomsConfig";
 import { WebGpuEngineAdapter } from "./engine/webgpuAdapter";
@@ -36,6 +37,7 @@ export const App: React.FC = () => {
   const [computeOpen, setComputeOpen] = useState<boolean>(false);
   const [historyOpen, setHistoryOpen] = useState<boolean>(false);
   const [muted, setMuted] = useState<boolean>(soundFX.muted);
+  const [premovesEnabled, setPremovesEnabled] = useState<boolean>(() => loadPremovesEnabled());
 
   const buildAdapter = useCallback((cfg: BackendConfig): EngineAdapter => {
     if (cfg.kind === "webgpu") {
@@ -101,6 +103,12 @@ export const App: React.FC = () => {
     setMuted(next);
   };
 
+  const handleTogglePremoves = () => {
+    const next = !premovesEnabled;
+    savePremovesEnabled(next);
+    setPremovesEnabled(next);
+  };
+
   const handleSaveConfig = (next: BackendConfig) => {
     setBackendConfig(next);
     saveBackendConfig(next);
@@ -149,6 +157,8 @@ export const App: React.FC = () => {
           adapter={adapter}
           muted={muted}
           onToggleMute={handleToggleMute}
+          premovesEnabled={premovesEnabled}
+          onTogglePremoves={handleTogglePremoves}
           onBack={() => setMode("lobby")}
           onOpenCompute={() => setComputeOpen(true)}
           onStartReview={handleStartReview}
@@ -162,6 +172,8 @@ export const App: React.FC = () => {
           roomsStarting={roomsStarting}
           muted={muted}
           onToggleMute={handleToggleMute}
+          premovesEnabled={premovesEnabled}
+          onTogglePremoves={handleTogglePremoves}
           onBack={() => setMode("lobby")}
           onStartReview={handleStartReview}
           onSaveGame={handleSaveGame}
